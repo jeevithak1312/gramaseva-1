@@ -1,0 +1,4 @@
+/api/health       /.netlify/functions/health     200!
+/api/assistant    /.netlify/functions/assistant  200!
+/api/tts          /.netlify/functions/tts        200!
+/*                /index.html                    200

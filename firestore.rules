@@ -1,0 +1,334 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global Hardened Helpers
+    // ------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidComplaintId(id) {
+      return id is string && id.size() == 14 && id.matches('^GC-[0-9]{4}-[A-Z0-9]{6}$');
+    }
+
+    function isValidTrackerHash(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]{64}$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'jeevitha.kmys1312@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isSignedIn() && request.auth.token.email_verified == true && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidCategory(cat) {
+      return cat in [
+        'Water Supply',
+        'Road Problems',
+        'Street Lights',
+        'Drainage',
+        'Sanitation',
+        'Electricity',
+        'Waste Management',
+        'Other Issues'
+      ];
+    }
+
+    function isValidStatus(status) {
+      return status in [
+        'Submitted',
+        'Under Review',
+        'In Progress',
+        'Resolved',
+        'Rejected'
+      ];
+    }
+
+    function isValidHistoryList(list) {
+      return list is list
+        && list.size() >= 1
+        && list.size() <= 20
+        && list[0] is map;
+    }
+
+    // ------------------------------------------------------------------
+    // Validation Blueprints
+    // ------------------------------------------------------------------
+    function isValidComplaint(data) {
+      return data.keys().hasAll([
+          'complaintId', 'trackerHash', 'fullName', 'mobileNumber',
+          'village', 'gramPanchayat', 'district', 'taluk',
+          'category', 'description', 'hasImage', 'imageName', 'imageMimeType',
+          'status', 'adminRemarks', 'statusHistory', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'complaintId', 'trackerHash', 'fullName', 'mobileNumber',
+          'village', 'gramPanchayat', 'district', 'taluk',
+          'category', 'description', 'hasImage', 'imageName', 'imageMimeType',
+          'status', 'adminRemarks', 'statusHistory', 'createdAt', 'updatedAt'
+        ])
+        && isValidComplaintId(data.complaintId)
+        && isValidTrackerHash(data.trackerHash)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.mobileNumber is string && data.mobileNumber.size() == 10 && data.mobileNumber.matches('^[0-9]{10}$')
+        && data.village is string && data.village.size() >= 2 && data.village.size() <= 100
+        && data.gramPanchayat is string && data.gramPanchayat.size() >= 2 && data.gramPanchayat.size() <= 100
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 100
+        && data.taluk is string && data.taluk.size() >= 2 && data.taluk.size() <= 100
+        && isValidCategory(data.category)
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 2000
+        && data.hasImage is bool
+        && data.imageName is string && data.imageName.size() <= 200
+        && data.imageMimeType in ['', 'image/jpeg', 'image/png', 'image/webp']
+        && isValidStatus(data.status)
+        && data.adminRemarks is string && data.adminRemarks.size() <= 1000
+        && isValidHistoryList(data.statusHistory)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTracker(data) {
+      return data.keys().hasAll([
+          'complaintId', 'citizenName', 'mobileLast4',
+          'village', 'gramPanchayat', 'taluk', 'district',
+          'category', 'description', 'hasImage',
+          'status', 'adminRemarks', 'statusHistory', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'complaintId', 'citizenName', 'mobileLast4',
+          'village', 'gramPanchayat', 'taluk', 'district',
+          'category', 'description', 'hasImage',
+          'status', 'adminRemarks', 'statusHistory', 'createdAt', 'updatedAt'
+        ])
+        && isValidComplaintId(data.complaintId)
+        && data.citizenName is string && data.citizenName.size() >= 2 && data.citizenName.size() <= 100
+        && data.mobileLast4 is string && data.mobileLast4.size() == 4 && data.mobileLast4.matches('^[0-9]{4}$')
+        && data.village is string && data.village.size() >= 2 && data.village.size() <= 100
+        && data.gramPanchayat is string && data.gramPanchayat.size() >= 2 && data.gramPanchayat.size() <= 100
+        && data.taluk is string && data.taluk.size() >= 2 && data.taluk.size() <= 100
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 100
+        && isValidCategory(data.category)
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 2000
+        && data.hasImage is bool
+        && isValidStatus(data.status)
+        && data.adminRemarks is string && data.adminRemarks.size() <= 1000
+        && isValidHistoryList(data.statusHistory)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidComplaintImage(data) {
+      return data.keys().hasAll([
+          'complaintId', 'trackerHash', 'imageData', 'mimeType', 'fileName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'complaintId', 'trackerHash', 'imageData', 'mimeType', 'fileName', 'createdAt'
+        ])
+        && isValidComplaintId(data.complaintId)
+        && isValidTrackerHash(data.trackerHash)
+        && data.imageData is string && data.imageData.size() >= 20 && data.imageData.size() <= 450000
+        && data.mimeType in ['image/jpeg', 'image/png', 'image/webp']
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStats(data) {
+      return data.keys().hasAll([
+          'totalComplaints', 'submittedCount', 'underReviewCount',
+          'inProgressCount', 'resolvedCount', 'rejectedCount', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'totalComplaints', 'submittedCount', 'underReviewCount',
+          'inProgressCount', 'resolvedCount', 'rejectedCount', 'updatedAt'
+        ])
+        && data.totalComplaints is int && data.totalComplaints >= 0
+        && data.submittedCount is int && data.submittedCount >= 0
+        && data.underReviewCount is int && data.underReviewCount >= 0
+        && data.inProgressCount is int && data.inProgressCount >= 0
+        && data.resolvedCount is int && data.resolvedCount >= 0
+        && data.rejectedCount is int && data.rejectedCount >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'role', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'name', 'role', 'addedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 120
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.role == 'admin'
+        && isValidId(data.addedBy)
+        && data.createdAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // Startup Connection Check (empty non-PII doc)
+    // ------------------------------------------------------------------
+    match /test/connection {
+      allow get: if true;
+      allow list, create, update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // /complaints/{complaintId} — PII-protected citizen complaints
+    // ------------------------------------------------------------------
+    match /complaints/{complaintId} {
+      allow get: if isValidComplaintId(complaintId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidComplaintId(complaintId)
+        && isValidComplaint(incoming())
+        && incoming().complaintId == complaintId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/complaintTrackers/$(incoming().trackerHash))
+        && (!incoming().hasImage || existsAfter(/databases/$(database)/documents/complaintImages/$(complaintId)))
+        && existsAfter(/databases/$(database)/documents/stats/summary)
+        && (
+          (incoming().status == 'Submitted' && incoming().adminRemarks == '')
+          || isAdmin()
+        );
+
+      allow update: if isValidComplaintId(complaintId)
+        && isValidComplaint(incoming())
+        && isAdmin()
+        && incoming().complaintId == existing().complaintId
+        && incoming().trackerHash == existing().trackerHash
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'adminRemarks', 'statusHistory', 'updatedAt'
+        ]);
+
+      allow delete: if isValidComplaintId(complaintId) && isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // /complaintTrackers/{trackerHash} — PII-isolated lookup by ID+Mobile hash
+    // ------------------------------------------------------------------
+    match /complaintTrackers/{trackerHash} {
+      allow get: if isValidTrackerHash(trackerHash);
+      allow list: if false;
+
+      allow create: if isValidTrackerHash(trackerHash)
+        && isValidTracker(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/complaints/$(incoming().complaintId)).data.trackerHash == trackerHash
+        && (
+          (incoming().status == 'Submitted' && incoming().adminRemarks == '')
+          || isAdmin()
+        );
+
+      allow update: if isValidTrackerHash(trackerHash)
+        && isValidTracker(incoming())
+        && isAdmin()
+        && incoming().complaintId == existing().complaintId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'adminRemarks', 'statusHistory', 'updatedAt'
+        ]);
+
+      allow delete: if isValidTrackerHash(trackerHash) && isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // /complaintImages/{complaintId} — Separate evidence photo storage
+    // ------------------------------------------------------------------
+    match /complaintImages/{complaintId} {
+      allow get: if isValidComplaintId(complaintId) && isAdmin();
+      allow list: if false;
+
+      allow create: if isValidComplaintId(complaintId)
+        && isValidComplaintImage(incoming())
+        && incoming().complaintId == complaintId
+        && incoming().createdAt == request.time
+        && getAfter(/databases/$(database)/documents/complaints/$(complaintId)).data.trackerHash == incoming().trackerHash;
+
+      allow update: if false;
+      allow delete: if isValidComplaintId(complaintId) && isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // /stats/summary — Public aggregate counts for homepage KPIs
+    // ------------------------------------------------------------------
+    match /stats/summary {
+      allow get: if true;
+      allow list: if false;
+
+      allow create: if isValidStats(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().totalComplaints == 1
+            && incoming().submittedCount == 1
+            && incoming().underReviewCount == 0
+            && incoming().inProgressCount == 0
+            && incoming().resolvedCount == 0
+            && incoming().rejectedCount == 0
+          )
+        );
+
+      allow update: if isValidStats(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().totalComplaints == existing().totalComplaints + 1
+            && incoming().submittedCount == existing().submittedCount + 1
+            && incoming().underReviewCount == existing().underReviewCount
+            && incoming().inProgressCount == existing().inProgressCount
+            && incoming().resolvedCount == existing().resolvedCount
+            && incoming().rejectedCount == existing().rejectedCount
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // /admins/{uid} — Authorized Gram Panchayat officer UIDs
+    // ------------------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(uid)
+        && isValidAdminDoc(incoming())
+        && isAdmin()
+        && incoming().uid == uid
+        && incoming().addedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+  }
+}
